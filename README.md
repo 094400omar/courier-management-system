@@ -54,3 +54,75 @@ stateDiagram-v2
 | 15:40 | Delivered | The handoff succeeded. The earlier attempt remains visible. |
 
 A single “Delivered” label answers the recipient's immediate question. The event history also answers the dispatcher's follow-up question: why did this shipment require two visits? A shipment reference, an event time, an outcome, and the responsible actor are enough to explain this example without prescribing a database or programming language.
+
+## Shipment data model
+
+A package keeps one tracking reference across delivery attempts. An assignment records who is responsible during a particular period. A tracking event records what happened at a particular time. These records answer different questions when two couriers have handled the same package.
+
+```mermaid
+erDiagram
+    SHIPMENT ||--o{ ASSIGNMENT : has
+    COURIER ||--o{ ASSIGNMENT : receives
+    SHIPMENT ||--|{ TRACKING_EVENT : accumulates
+    SHIPMENT {
+        string tracking_ref PK
+        string destination
+    }
+    COURIER {
+        string courier_id PK
+    }
+    ASSIGNMENT {
+        string assignment_id PK
+        string tracking_ref FK
+        string courier_id FK
+        datetime starts_at
+        datetime ends_at
+    }
+    TRACKING_EVENT {
+        string event_id PK
+        string tracking_ref FK
+        string actor_ref
+        string outcome
+        datetime occurred_at
+    }
+```
+
+In this model, registration creates the first event. A shipment can wait for dispatch with zero assignments. Once a courier takes responsibility, the assignment stays open until that responsibility ends.
+
+## Recording a delivery attempt
+
+This sequence follows the 11:35 attempt in the example above. It shows where the system checks responsibility before adding an outcome to the shipment history.
+
+```mermaid
+sequenceDiagram
+    actor C as Courier
+    participant W as Delivery workflow
+    participant D as Dispatch
+    participant T as Tracking history
+    C->>W: Report unsuccessful attempt for shipment
+    W->>D: Look up active assignment
+    D-->>W: Return assigned courier
+    alt Reporting courier holds the assignment
+        W->>T: Append attempt with time and actor
+        T-->>W: Confirm event recorded
+        W-->>C: Acknowledge attempt
+    else Assignment missing or held by another courier
+        W-->>C: Reject update and request assignment review
+    end
+```
+
+## Courier reassignment and custody
+
+A dispatcher may plan a second attempt with another courier while the first courier still holds the parcel. The handoff below keeps the outgoing courier responsible until the incoming courier confirms receipt.
+
+```mermaid
+flowchart TD
+    A["Dispatch plans a courier change"] --> B{"Incoming courier confirms receipt?"}
+    B -->|Pending| C["Keep outgoing assignment active"]
+    C --> B
+    B -->|Confirmed| D["Record the handoff"]
+    D --> E["Close outgoing assignment and open incoming assignment together"]
+    E --> F["Continue under the same tracking reference"]
+```
+
+Using the same handoff time for both assignments avoids an unexplained gap in responsibility. Earlier tracking events retain their original actors, so dispatch can still identify who made the first attempt.
